@@ -27,11 +27,26 @@ func (m *Model) layoutDetail() {
 
 func (m Model) viewDetail() string {
 	crumb := "operation " + m.detailID
-	help := m.helpLine([][2]string{
-		{"↑↓ pgup pgdn", "scroll"}, {"h", headersHint(m.showHeaders)}, {"r", "refresh"},
-		{"a", "auto"}, {"u", "end users"}, {"esc", "back"}, {"q", "quit"},
-	})
-	return strings.Join([]string{m.headerLine(crumb), m.vp.View(), help}, "\n")
+	var foot string
+	switch {
+	case m.editing:
+		foot = fit(m.input.View(), m.width)
+	case m.findQuery != "" && !m.flashActive():
+		status := fmt.Sprintf("“%s”: %d matches", m.findQuery, m.findCount)
+		switch m.findCount {
+		case 0:
+			status = styleWarn.Render(fmt.Sprintf("“%s”: no matches", m.findQuery))
+		case 1:
+			status = fmt.Sprintf("“%s”: 1 match", m.findQuery)
+		}
+		foot = fit(" "+status+"   "+keysText([][2]string{{"n N", "next/prev"}, {"/", "new search"}, {"esc", "clear"}, {"?", "help"}}), m.width)
+	default:
+		foot = m.footer([][2]string{
+			{"?", "help"}, {"↑↓", "scroll"}, {"/", "find"}, {"h", headersHint(m.showHeaders)}, {"y", "copy ID"},
+			{"Y", "copy JSON"}, {"O", "dashboard"}, {"r", "refresh"}, {"esc", "back"}, {"q", "quit"},
+		})
+	}
+	return strings.Join([]string{m.headerLine(crumb), m.vp.View(), foot}, "\n")
 }
 
 func headersHint(shown bool) string {
@@ -46,6 +61,12 @@ func (m *Model) renderDetail() {
 	if m.screen != screenDetail {
 		return
 	}
+	m.vp.SetContent(m.detailContent())
+	m.applyFind(false)
+}
+
+// detailContent renders the loaded operation for the viewport.
+func (m *Model) detailContent() string {
 	w := max(40, m.width-1)
 	var b strings.Builder
 	line := func(s string) { b.WriteString(s + "\n") }
@@ -55,13 +76,11 @@ func (m *Model) renderDetail() {
 		line("")
 		line(" " + styleError.Render("Could not load the operation: "+m.detailErr.Error()))
 		line(" " + styleDim.Render("Press r to retry or esc to go back."))
-		m.vp.SetContent(b.String())
-		return
+		return b.String()
 	case m.detail == nil:
 		line("")
 		line(" " + styleDim.Render("Loading operation…"))
-		m.vp.SetContent(b.String())
-		return
+		return b.String()
 	}
 
 	d := m.detail
@@ -172,7 +191,7 @@ func (m *Model) renderDetail() {
 		}
 	}
 
-	m.vp.SetContent(b.String())
+	return b.String()
 }
 
 func (m *Model) writeMessage(line func(string), msg logs.Message, w int) {
@@ -195,7 +214,7 @@ func (m *Model) writeMessage(line func(string), msg logs.Message, w int) {
 	if msg.Type == "http" && msg.Request != nil {
 		m.writeHTTP(line, msg.Request, msg.Response, msg.DurationMs, indent, false)
 	}
-	if msg.Retry != nil {
+	if msg.Retry != nil && (msg.Retry.Attempt > 0 || msg.Retry.Waited > 0) {
 		line(indent + styleWarn.Render(fmt.Sprintf("retry %d/%d, waited %dms", msg.Retry.Attempt, msg.Retry.Max, msg.Retry.Waited)))
 	}
 	if msg.Error != nil {
@@ -229,12 +248,15 @@ func newestErrorMessage(msgs []logs.Message) (logs.Message, bool) {
 // writeError prints an error. shown is text already printed above it, so an
 // identical error message is not repeated.
 func (m *Model) writeError(line func(string), e *logs.Error, shown, indent string, w int) {
-	head := e.Name
-	if e.Type != "" {
+	head := styleError.Render(e.Name)
+	switch {
+	case e.Name == "" && e.Type != "":
+		head = styleError.Render(e.Type)
+	case e.Type != "":
 		head += styleDim.Render(" (" + e.Type + ")")
 	}
-	if head != "" {
-		line(indent + styleError.Render(head))
+	if e.Name != "" || e.Type != "" {
+		line(indent + head)
 	}
 	if e.Message != "" && !strings.Contains(shown, e.Message) {
 		line(wrapIndent(m.privateText(redact.Text(e.Message)), w, indent))
@@ -264,11 +286,11 @@ func (m *Model) writeHTTP(line func(string), req *logs.HTTPRequest, resp *logs.H
 		}
 	} else {
 		for _, h := range redact.Headers(req.Headers) {
-			line(indent + styleDim.Render("> "+h[0]+": ") + h[1])
+			line(indent + styleDim.Render("> "+h[0]+": ") + m.privateHeader(h))
 		}
 		if resp != nil {
 			for _, h := range redact.Headers(resp.Headers) {
-				line(indent + styleDim.Render("< "+h[0]+": ") + h[1])
+				line(indent + styleDim.Render("< "+h[0]+": ") + m.privateHeader(h))
 			}
 		}
 	}
@@ -305,6 +327,15 @@ func (m *Model) private(v any) any {
 		return v
 	}
 	return redact.Personal(v)
+}
+
+// privateHeader hides headers such as X-Forwarded-For, which carry the
+// client's IP address.
+func (m *Model) privateHeader(h [2]string) string {
+	if !m.reveal && redact.IsPersonalName(h[0]) {
+		return redact.Hidden
+	}
+	return h[1]
 }
 
 func (m *Model) privateText(s string) string {

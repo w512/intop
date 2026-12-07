@@ -41,7 +41,13 @@ Usage:
 
 The key is an Environment API key with the environment:logs:read scope
 (add environment:connections:list for the Connections tab). Variables are
-also read from a .env file in the current directory.
+also read from a .env file in the current directory:
+
+  INTOP_API_KEY        the key
+  INTOP_MCP_URL        Management MCP endpoint (default https://mcp.nango.dev/mcp)
+  INTOP_DASHBOARD_URL  dashboard for the O key (default https://app.nango.dev)
+
+Press ? in intop for the keys.
 
 Flags:
 `
@@ -105,6 +111,10 @@ func main() {
 
 	cfg.Source = src
 	cfg.Notice = keyNotice(src.Capabilities())
+	cfg.DashboardURL = strings.TrimSpace(os.Getenv("INTOP_DASHBOARD_URL"))
+	if cfg.DashboardURL == "" {
+		cfg.DashboardURL = "https://app.nango.dev"
+	}
 	run(cfg)
 }
 

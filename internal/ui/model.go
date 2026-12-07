@@ -24,6 +24,12 @@ type Config struct {
 	// Notice is a warning shown under the header until dismissed, e.g.
 	// that the API key has more permissions than intop needs.
 	Notice string
+	// DashboardURL is the Nango dashboard, e.g. https://app.nango.dev; ""
+	// turns off opening operations in it (demo data).
+	DashboardURL string
+	// Clipboard and OpenURL default to the system clipboard and browser.
+	Clipboard func(string) error
+	OpenURL   func(string) error
 }
 
 const (
@@ -37,7 +43,9 @@ type tab int
 
 const (
 	tabOperations tab = iota
+	tabErrors
 	tabConnections
+	tabCount
 )
 
 type screen int
@@ -68,6 +76,8 @@ var periods = []struct {
 const defaultPeriod = 2 // 24h, the Nango default
 
 type filters struct {
+	group        string // error group key (Errors tab), filtered locally
+	groupText    string // the group's error text, for the filter line
 	errorsOnly   bool
 	state        string
 	typ          string
@@ -87,8 +97,15 @@ type Model struct {
 	tab           tab
 	reveal        bool   // show end-user names and emails
 	notice        string // dismissible warning under the header
+	help          bool   // the ? overlay is open
 
-	// Connections tab.
+	// Short status message shown in place of the key help.
+	flash   string
+	flashOK bool
+	flashAt time.Time
+
+	// Errors and Connections tabs.
+	errs  errState
 	conns connState
 
 	// List state.
@@ -124,6 +141,8 @@ type Model struct {
 	detailLoading bool
 	showHeaders   bool
 	vp            viewport.Model
+	findQuery     string
+	findCount     int
 }
 
 // New creates the model.
@@ -142,8 +161,16 @@ func New(cfg Config) Model {
 	in.Placeholder = "github   or   int:github conn:acme-prod   (Enter apply, Esc cancel)"
 	in.CharLimit = 512
 
+	if cfg.Clipboard == nil {
+		cfg.Clipboard = systemClipboard
+	}
+	if cfg.OpenURL == nil {
+		cfg.OpenURL = openBrowser
+	}
 	vp := viewport.New()
 	vp.SoftWrap = true
+	vp.HighlightStyle = styleMatch
+	vp.SelectedHighlightStyle = styleMatchCurrent
 
 	return Model{
 		cfg:      cfg,
@@ -159,6 +186,11 @@ func New(cfg Config) Model {
 		height:   30,
 		loading:  true, // Init starts the first request
 		started:  cfg.Now(),
+		errs: errState{
+			texts:   map[string]string{},
+			skip:    map[string]bool{},
+			pending: map[string]bool{},
+		},
 	}
 }
 
@@ -280,6 +312,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			now.Sub(m.started) >= backoff(m.interval, m.failures) {
 			cmds = append(cmds, m.refresh())
 		}
+		if m.auto && m.screen == screenList && m.tab == tabErrors && !m.errs.loading &&
+			now.Sub(m.errs.started) >= backoff(m.interval, m.errs.failures) {
+			cmds = append(cmds, m.refreshErrs())
+		}
 		if m.auto && m.screen == screenList && m.tab == tabConnections && !m.conns.loading &&
 			now.Sub(m.conns.started) >= backoff(m.interval, m.conns.failures) {
 			cmds = append(cmds, m.refreshConns())
@@ -309,6 +345,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pages = 1
 		}
 		m.rebuild()
+		if m.f.group != "" {
+			return m, m.readErrTexts(m.store.Operations())
+		}
 		return m, nil
 
 	case moreMsg:
@@ -325,6 +364,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.next = msg.page.Pagination.Cursor
 		m.pages++
 		m.rebuild()
+		if m.f.group != "" {
+			return m, m.readErrTexts(msg.page.Operations)
+		}
 		return m, nil
 
 	case detailMsg:
@@ -337,9 +379,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			d := msg.detail
 			m.detail, m.detailErr, m.detailOK = &d, nil, m.now()
+			// A finished failed operation never changes: remember its error
+			// text for the Errors tab.
+			if op := d.Operation; op.IsError() && op.Finished() && op.Error == nil {
+				m.errs.texts[op.ID] = messageErrorText(d.Messages)
+			}
 		}
 		m.renderDetail()
 		return m, nil
+
+	case errsMsg:
+		return m.handleErrs(msg)
+
+	case errTextMsg:
+		return m.handleErrText(msg)
 
 	case connsMsg:
 		return m.handleConns(msg), nil
@@ -348,7 +401,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing {
 			return m.updateFilterInput(msg)
 		}
+		if m.help {
+			m.help = false
+			if msg.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		switch msg.String() {
+		case "?":
+			m.help = true
+			return m, nil
 		case "u":
 			m.reveal = !m.reveal
 			m.renderDetail()
@@ -356,16 +419,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "x":
 			m.notice = ""
 			m.clampScroll()
+			m.errs.clamp(m.tableHeight())
 			m.conns.clamp(m.tableHeight())
 			return m, nil
 		}
 		if m.screen == screenDetail {
 			return m.updateDetail(msg)
 		}
-		if msg.String() == "tab" || msg.String() == "shift+tab" {
-			return m, m.switchTab()
+		switch msg.String() {
+		case "tab":
+			return m, m.switchTab(1)
+		case "shift+tab":
+			return m, m.switchTab(-1)
 		}
-		if m.tab == tabConnections {
+		switch m.tab {
+		case tabErrors:
+			return m.updateErrs(msg)
+		case tabConnections:
 			return m.updateConns(msg)
 		}
 		return m.updateList(msg)
@@ -413,12 +483,28 @@ func (m Model) updateList(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if op, ok := m.selected(); ok {
 			return m, m.openDetail(op.ID)
 		}
+	case "y":
+		if op, ok := m.selected(); ok {
+			return m, m.copyText("operation ID", op.ID)
+		}
+	case "Y":
+		if op, ok := m.selected(); ok {
+			return m, m.copyText("operation JSON", m.operationJSON(op, nil))
+		}
+	case "O":
+		if op, ok := m.selected(); ok {
+			return m, m.openInDashboard(op)
+		}
 	case "e":
 		m.f.errorsOnly = !m.f.errorsOnly
 		m.f.state = ""
+		if !m.f.errorsOnly {
+			m.f.group, m.f.groupText = "", ""
+		}
 		return m, m.resetQuery()
 	case "s":
 		m.f.errorsOnly = false
+		m.f.group, m.f.groupText = "", ""
 		m.f.state = next(stateChoices, m.f.state)
 		return m, m.resetQuery()
 	case "t":
@@ -455,9 +541,20 @@ func (m Model) updateFilterInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.editing = false
 		m.input.Blur()
-		if m.tab == tabConnections {
+		switch {
+		case m.screen == screenDetail:
+			m.findQuery = strings.TrimSpace(m.input.Value())
+			m.applyFind(true)
+			if m.findQuery != "" && m.findCount == 0 {
+				m.setFlash(false, "No matches for “"+m.findQuery+"”")
+			}
+			return m, nil
+		case m.tab == tabConnections:
 			m.conns.search = strings.TrimSpace(m.input.Value())
 			return m, m.resetConns()
+		case m.tab == tabErrors:
+			m.f.integrations, m.f.connections = parseFilter(m.input.Value())
+			return m, tea.Batch(m.resetErrs(), m.resetQuery())
 		}
 		m.f.integrations, m.f.connections = parseFilter(m.input.Value())
 		return m, m.resetQuery()
@@ -478,8 +575,35 @@ func (m Model) updateDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		return m, tea.Quit
 	case "esc", "backspace", "left":
+		if msg.String() == "esc" && m.findQuery != "" {
+			m.findQuery = ""
+			m.applyFind(false)
+			return m, nil
+		}
 		m.screen = screenList
 		m.detailID, m.detail, m.detailErr = "", nil, nil
+		m.findQuery, m.findCount = "", 0
+		m.vp.ClearHighlights()
+		return m, nil
+	case "/":
+		return m, m.startEditing("find › ", "text in this operation and its messages   (Enter search, Esc cancel)", m.findQuery)
+	case "n":
+		m.vp.HighlightNext()
+		return m, nil
+	case "N":
+		m.vp.HighlightPrevious()
+		return m, nil
+	case "y":
+		return m, m.copyText("operation ID", m.detailID)
+	case "Y":
+		if m.detail != nil {
+			return m, m.copyText("operation JSON", m.operationJSON(m.detail.Operation, m.detail.Messages))
+		}
+		return m, nil
+	case "O":
+		if m.detail != nil {
+			return m, m.openInDashboard(m.detail.Operation)
+		}
 		return m, nil
 	case "a":
 		m.auto = !m.auto
@@ -515,23 +639,31 @@ func (m *Model) startEditing(prompt, placeholder, value string) tea.Cmd {
 	return m.input.Focus()
 }
 
-// switchTab toggles between operations and connections and loads the tab
-// that becomes visible.
-func (m *Model) switchTab() tea.Cmd {
-	if m.tab == tabOperations {
-		m.tab = tabConnections
-		m.conns.clamp(m.tableHeight())
-		if !m.conns.loaded {
+// switchTab moves to the next (dir 1) or previous (dir -1) tab and loads
+// it when its data is missing, stale or for other filters.
+func (m *Model) switchTab(dir int) tea.Cmd {
+	m.tab = tab((int(m.tab) + dir + int(tabCount)) % int(tabCount))
+	h := m.tableHeight()
+	stale := func(started time.Time) bool { return m.auto && m.now().Sub(started) >= m.interval }
+	switch m.tab {
+	case tabErrors:
+		m.errs.clamp(h)
+		if !m.errs.loaded && !m.errs.loading || m.errs.loaded && m.errs.sig != m.errSig() {
+			return m.resetErrs()
+		}
+		if stale(m.errs.started) {
+			return m.refreshErrs()
+		}
+	case tabConnections:
+		m.conns.clamp(h)
+		if !m.conns.loaded || stale(m.conns.started) {
 			return m.refreshConns()
 		}
-		if m.auto && m.now().Sub(m.conns.started) >= m.interval {
-			return m.refreshConns()
+	default:
+		m.clampScroll()
+		if stale(m.started) {
+			return m.refresh()
 		}
-		return nil
-	}
-	m.tab = tabOperations
-	if m.auto && m.now().Sub(m.started) >= m.interval {
-		return m.refresh()
 	}
 	return nil
 }
@@ -609,6 +741,9 @@ func (m *Model) rebuild() {
 	m.visible = m.visible[:0]
 	for _, op := range m.store.Operations() {
 		if m.f.typ != "" && op.Type != m.f.typ {
+			continue
+		}
+		if m.f.group != "" && !m.inGroup(op) {
 			continue
 		}
 		m.visible = append(m.visible, op)

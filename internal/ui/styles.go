@@ -29,6 +29,9 @@ var (
 	styleSection  = lipgloss.NewStyle().Bold(true).Foreground(colBlue)
 	styleRule     = lipgloss.NewStyle().Foreground(colGray)
 	styleTab      = lipgloss.NewStyle().Bold(true).Reverse(true)
+
+	styleMatch        = lipgloss.NewStyle().Background(colYellow).Foreground(lipgloss.Color("0"))
+	styleMatchCurrent = lipgloss.NewStyle().Background(colOrange).Foreground(lipgloss.Color("0")).Bold(true)
 )
 
 func stateStyle(state string) lipgloss.Style {

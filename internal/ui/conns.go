@@ -208,6 +208,10 @@ func (m Model) updateConns(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.resetQuery()
 		}
+	case "y":
+		if sel, ok := c.selected(); ok {
+			return m, m.copyText("connection ID", sel.ConnectionID)
+		}
 	case "o":
 		// The operation that recorded the connection's first active error.
 		if sel, ok := c.selected(); ok && len(sel.Errors) > 0 && sel.Errors[0].LogID != "" {

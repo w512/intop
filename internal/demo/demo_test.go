@@ -138,8 +138,13 @@ func TestGetOperationMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Messages) == 0 || d.Operation.Error == nil {
-		t.Fatalf("failed operation should have messages and an error: %+v", d)
+	hasError := slices.ContainsFunc(d.Messages, func(m logs.Message) bool { return m.Error != nil })
+	if len(d.Messages) == 0 || !hasError {
+		t.Fatalf("failed operation should have an error message: %+v", d)
+	}
+	// Like Nango, auth and sync failures record the error only on a message.
+	if typ := d.Operation.Type; (typ == "auth" || typ == "sync") != (d.Operation.Error == nil) {
+		t.Fatalf("%s operation: error on the operation = %v", typ, d.Operation.Error != nil)
 	}
 	if !slices.IsSortedFunc(d.Messages, func(a, b logs.Message) int { return b.CreatedAt.Compare(a.CreatedAt) }) {
 		t.Fatal("messages must be newest first")

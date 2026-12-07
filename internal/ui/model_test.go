@@ -59,19 +59,14 @@ func press(t *testing.T, m Model, key string) Model {
 		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
 		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "tab":
+		msg = tea.KeyPressMsg{Code: tea.KeyTab}
 	default:
 		r := []rune(key)[0]
 		msg = tea.KeyPressMsg{Code: r, Text: key}
 	}
 	next, cmd := m.Update(msg)
-	m = next.(Model)
-	if cmd != nil {
-		switch out := cmd().(type) {
-		case headMsg, moreMsg, detailMsg:
-			m = update(t, m, out)
-		}
-	}
-	return m
+	return runCmd(t, next.(Model), cmd)
 }
 
 func screenText(m Model) string { return ansi.Strip(m.View().Content) }
@@ -207,14 +202,22 @@ func TestNarrowTerminal(t *testing.T) {
 	}
 }
 
+// runCmd runs a command and feeds data messages back into the model,
+// following batches and the commands those messages return. Timers are
+// never part of a key's command, so this does not block.
 func runCmd(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	if cmd == nil {
 		return m
 	}
 	switch out := cmd().(type) {
-	case headMsg, moreMsg, detailMsg, connsMsg:
-		return update(t, m, out)
+	case tea.BatchMsg:
+		for _, c := range out {
+			m = runCmd(t, m, c)
+		}
+	case headMsg, moreMsg, detailMsg, connsMsg, errsMsg, errTextMsg:
+		next, c := m.Update(out)
+		m = runCmd(t, next.(Model), c)
 	}
 	return m
 }
@@ -223,7 +226,7 @@ func key(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
 
 func TestConnectionsTab(t *testing.T) {
 	m, _, _ := newModel(t)
-	next, cmd := m.Update(key(tea.KeyTab))
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	m = runCmd(t, next.(Model), cmd)
 	if m.tab != tabConnections || !m.conns.loaded || len(m.conns.visible) == 0 {
 		t.Fatalf("connections not loaded: tab=%v loaded=%v err=%v", m.tab, m.conns.loaded, m.conns.err)
@@ -279,7 +282,7 @@ func TestConnectionsTab(t *testing.T) {
 func TestConnectionsMissingScope(t *testing.T) {
 	m, _, _ := newModel(t)
 	m.src = noConnsSource{m.src}
-	next, cmd := m.Update(key(tea.KeyTab))
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	m = runCmd(t, next.(Model), cmd)
 	if out := screenText(m); !strings.Contains(out, "lacks the scope") || !strings.Contains(out, "see the error above") {
 		t.Fatalf("missing scope should be explained:\n%s", out)

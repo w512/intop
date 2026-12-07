@@ -17,7 +17,15 @@ var personalKeys = map[string]bool{
 	"username": true, "user_name": true,
 	"phone": true, "phonenumber": true, "phone_number": true,
 	"ip": true, "ipaddress": true, "ip_address": true, "address": true,
+	// Client IP headers that Nango records on incoming requests.
+	"x-forwarded-for": true, "x-real-ip": true, "x-client-ip": true,
+	"cf-connecting-ip": true, "true-client-ip": true, "forwarded": true,
 }
+
+// personNames are keys that hold a person's name only in an object that
+// describes a person, e.g. a Notion user {"type":"person","name":…}; on
+// their own they usually name an integration, error or record.
+var personNames = map[string]bool{"name": true}
 
 var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
@@ -42,9 +50,10 @@ func IsPersonalName(name string) bool {
 func Personal(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
+		person := isPerson(t)
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			if IsPersonalName(k) && val != nil {
+			if (IsPersonalName(k) || person && personNames[strings.ToLower(k)]) && val != nil {
 				out[k] = Hidden
 				continue
 			}
@@ -63,5 +72,38 @@ func Personal(v any) any {
 	return v
 }
 
-// PersonalText hides email addresses in free text.
-func PersonalText(s string) string { return emailPattern.ReplaceAllString(s, Hidden) }
+// isPerson reports whether an object describes a person: it has a
+// personal field or a person or user type.
+func isPerson(m map[string]any) bool {
+	for k := range m {
+		if IsPersonalName(k) {
+			return true
+		}
+	}
+	t, _ := m["type"].(string)
+	return t == "person" || t == "user"
+}
+
+// jsonField matches "key": "value" in JSON kept as text, such as a
+// truncated response Nango stores in operation meta. The value may be cut
+// off without its closing quote.
+var jsonField = regexp.MustCompile(`"([A-Za-z0-9_.\-]+)"\s*:\s*"((?:[^"\\]|\\.)*)("|$)`)
+
+var personInText = regexp.MustCompile(`"type"\s*:\s*"(person|user)"`)
+
+// PersonalText hides email addresses in free text, and personal fields of
+// JSON embedded in it.
+func PersonalText(s string) string {
+	if strings.Contains(s, `"`) {
+		person := personInText.MatchString(s)
+		s = jsonField.ReplaceAllStringFunc(s, func(f string) string {
+			m := jsonField.FindStringSubmatch(f)
+			key := strings.ToLower(m[1])
+			if IsPersonalName(key) || person && personNames[key] {
+				return `"` + m[1] + `":"` + Hidden + m[3]
+			}
+			return f
+		})
+	}
+	return emailPattern.ReplaceAllString(s, Hidden)
+}

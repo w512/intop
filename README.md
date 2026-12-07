@@ -1,6 +1,6 @@
 # intop
 
-A read-only terminal viewer for Nango logs and connections: a live list of operations, quick error filtering, operation details and broken connections, without leaving the terminal for the web dashboard.
+A read-only terminal viewer for Nango logs and connections: a live list of operations, errors grouped by cause, operation details with search, and broken connections, without leaving the terminal for the web dashboard.
 
 > Unofficial tool. Not affiliated with, endorsed by or supported by Nango; "Nango" is the name of the service it works with.
 
@@ -36,7 +36,13 @@ export INTOP_API_KEY=...        # or put it in .env in the current directory, se
 intop
 ```
 
-Without the variable, intop asks for the key in the terminal with hidden input. The key is never shown on screen or in errors. The server address is `INTOP_MCP_URL`, by default `https://mcp.nango.dev/mcp`. A key belongs to one environment; intop takes the environment name from the first operation it receives.
+Without the variable, intop asks for the key in the terminal with hidden input. The key is never shown on screen or in errors. A key belongs to one environment; intop takes the environment name from the first operation it receives.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `INTOP_API_KEY` | — | Environment API key |
+| `INTOP_MCP_URL` | `https://mcp.nango.dev/mcp` | Management MCP endpoint |
+| `INTOP_DASHBOARD_URL` | `https://app.nango.dev` | dashboard opened by `O`, for self-hosted Nango |
 
 ## Demo
 
@@ -57,6 +63,8 @@ The demo is fully local: no account, key or network. Operations go through `wait
 
 ## Keys
 
+Press `?` in intop for the keys of the current screen. `tab` and `shift+tab` move between the Operations, Errors and Connections tabs.
+
 **Operations**
 
 | Key | Action |
@@ -73,9 +81,21 @@ The demo is fully local: no account, key or network. Operations go through `wait
 | `a` | toggle auto-refresh |
 | `+` `-` | refresh interval |
 | `n` | load older operations (also automatic at the end of the list) |
+| `y` / `Y` | copy the operation ID / the operation as JSON |
+| `O` | open the operation in the Nango dashboard |
 | `u` | show or hide end-user names and emails |
-| `tab` | Connections tab |
+| `?` | help |
 | `q` | quit |
+
+**Errors** (`tab`): failed and timed-out operations grouped by error text, most frequent first. IDs, UUIDs and long numbers are ignored when grouping, so the same error from different runs lands in one row; short numbers such as HTTP status codes are kept.
+
+| Key | Action |
+| --- | --- |
+| `enter` | operations in this group |
+| `o` | details of the newest operation in the group |
+| `y` | copy the error text |
+| `O` | open the newest operation in the Nango dashboard |
+| `p`, `/`, `c` | period and integration/connection filters, shared with Operations |
 
 **Connections** (`tab`): connections with active errors come first.
 
@@ -85,15 +105,17 @@ The demo is fully local: no account, key or network. Operations go through `wait
 | `o` | the operation that recorded the connection's error |
 | `e` | only connections with errors |
 | `/` | search by connection ID, end user or integration |
+| `y` | copy the connection ID |
 | `u` | show or hide the end user's name, email and organization |
 | `n` | load more |
 
-**Operation details:** scroll with `↑` `↓` `pgup` `pgdn`, `h` shows headers (secrets stay masked), `r` refreshes, `esc` goes back. While an operation is still running, its details refresh on their own.
+**Operation details:** scroll with `↑` `↓` `pgup` `pgdn`; `/` finds text in the operation and its messages, `n` `N` move between matches, `esc` clears the search and then goes back. `h` shows headers (secrets stay masked), `y` `Y` copy the ID or the operation with its messages as JSON, `O` opens it in the dashboard, `r` refreshes. While an operation is still running, its details refresh on their own.
 
 ## What the interface shows
 
 - **Data freshness.** The header shows the time of the last successful refresh. When a refresh fails, the old data stays on screen marked `⚠ stale`, and a line under the header gives the reason and the time of the next try. After failures the interval doubles up to one minute, to respect rate limits. Only the visible tab is polled.
-- **Operation errors.** Nango often records the error on a message rather than on the operation. In that case the details show the error from the newest such message.
+- **Operation errors.** Nango often records the error on a message rather than on the operation. In that case the details show the error from the newest such message, and the Errors tab reads the messages of failed operations, two requests at a time, to group them. A finished operation is read once.
+- **Copying** uses the system clipboard, or the terminal (OSC 52) when there is none, for example over SSH. Copied JSON is masked like the screen, and personal data stays hidden unless shown with `u`.
 - **Personal data.** End-user names, emails and organizations, and the same fields in `meta` and connection tags, stay hidden until you press `u`. IDs remain visible.
 - **Missing fields** are shown as `—`, never guessed.
 - **Masking.** `Authorization` headers, cookies, API keys, and tokens in URLs, request bodies and message text are replaced with `••••••`. Masking cannot be turned off.

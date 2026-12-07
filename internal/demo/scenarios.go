@@ -291,14 +291,17 @@ func (b *builder) persist(frac float64, model string, added, updated, unchanged,
 	})
 }
 
-// fail adds the final error message and sets the operation-level error.
+// fail adds the final error message. Like Nango, auth and sync operations
+// keep the error only on that message; others also set it on the operation.
 func (b *builder) fail(frac float64, name, message string, payload map[string]any) {
 	e := map[string]any{"name": name, "message": message}
 	if payload != nil {
 		e["payload"] = payload
 	}
 	b.add(frac, map[string]any{"type": "log", "level": "error", "context": "script", "message": message, "error": e})
-	b.rec.err = e
+	if t := b.rec.sc.typ; t != "auth" && t != "sync" {
+		b.rec.err = e
+	}
 }
 
 // opHTTP sets the request/response summary stored on proxy operations.

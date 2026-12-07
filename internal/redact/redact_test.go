@@ -115,3 +115,37 @@ func TestIsPersonalNamePrefixed(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalEmbeddedJSON(t *testing.T) {
+	// Nango keeps a truncated action response as a string in operation meta.
+	in := `{"users":[{"id":"42ceeb9b","type":"person","name":"Jane Roe","email":"ja`
+	out := PersonalText(in)
+	if strings.Contains(out, "Jane Roe") || strings.Contains(out, `"email":"ja`) {
+		t.Fatalf("personal fields leak: %s", out)
+	}
+	if !strings.Contains(out, `"id":"42ceeb9b"`) || !strings.Contains(out, `"name":"`+Hidden+`"`) {
+		t.Fatalf("other fields should stay: %s", out)
+	}
+	// A name that does not belong to a person stays.
+	if got := PersonalText(`{"name":"NangoError","message":"boom"}`); got != `{"name":"NangoError","message":"boom"}` {
+		t.Fatalf("non-person name hidden: %s", got)
+	}
+}
+
+func TestPersonalObjects(t *testing.T) {
+	v := Personal(map[string]any{
+		"person":          map[string]any{"type": "person", "name": "Jane Roe", "id": "u1"},
+		"error":           map[string]any{"name": "NangoError"},
+		"x-forwarded-for": "203.0.113.7",
+		"X-Real-IP":       "203.0.113.7",
+	}).(map[string]any)
+	if v["person"].(map[string]any)["name"] != Hidden || v["person"].(map[string]any)["id"] != "u1" {
+		t.Fatalf("person name: %v", v["person"])
+	}
+	if v["error"].(map[string]any)["name"] != "NangoError" {
+		t.Fatal("error name should stay")
+	}
+	if v["x-forwarded-for"] != Hidden || v["X-Real-IP"] != Hidden {
+		t.Fatalf("client IP headers should be hidden: %v", v)
+	}
+}

@@ -37,9 +37,12 @@ func (m Model) refreshError() string {
 		failures  int
 		hasNoData bool
 	)
-	if m.tab == tabConnections {
+	switch m.tab {
+	case tabConnections:
 		err, errAt, ok, failures, hasNoData = m.conns.err, m.conns.errAt, m.conns.lastOK, m.conns.failures, !m.conns.loaded
-	} else {
+	case tabErrors:
+		err, errAt, ok, failures, hasNoData = m.errs.err, m.errs.errAt, m.errs.lastOK, m.errs.failures, !m.errs.loaded
+	default:
 		err, errAt, ok, failures, hasNoData = m.lastErr, m.errAt, m.lastOK, m.failures, m.lastOK.IsZero()
 	}
 	if err == nil || !errAt.After(ok) {
@@ -60,9 +63,12 @@ func (m Model) refreshError() string {
 // View implements tea.Model.
 func (m Model) View() tea.View {
 	var body string
-	if m.screen == screenDetail {
+	switch {
+	case m.help:
+		body = m.viewHelp()
+	case m.screen == screenDetail:
 		body = m.viewDetail()
-	} else {
+	default:
 		body = m.viewList()
 	}
 	v := tea.NewView(body)
@@ -86,28 +92,38 @@ func (m Model) viewList() string {
 		lines = append(lines, fit(m.input.View(), m.width))
 	case m.tab == tabConnections:
 		lines = append(lines, m.connFilterLine())
+	case m.tab == tabErrors:
+		lines = append(lines, m.errFilterLine())
 	default:
 		lines = append(lines, m.filterLine())
 	}
-	if m.tab == tabConnections {
+	rule := styleRule.Render(strings.Repeat("─", m.width))
+	switch m.tab {
+	case tabConnections:
 		lines = append(lines, m.connTableLines()...)
-		lines = append(lines, styleRule.Render(strings.Repeat("─", m.width)))
+		lines = append(lines, rule)
 		lines = append(lines, m.connSummaryLines()...)
-		lines = append(lines, m.helpLine([][2]string{
-			{"tab", "operations"}, {"↑↓", "move"}, {"enter", "its operations"}, {"o", "error operation"},
-			{"e", "with errors"}, {"/", "search"}, {"u", "end users"}, {"c", "clear"}, {"r", "refresh"},
-			{"a", "auto"}, {"n", "more"}, {"q", "quit"},
+		lines = append(lines, m.footer([][2]string{
+			{"?", "help"}, {"tab", "next tab"}, {"enter", "its operations"}, {"o", "error operation"},
+			{"e", "with errors"}, {"/", "search"}, {"y", "copy ID"}, {"u", "end users"}, {"r", "refresh"}, {"q", "quit"},
 		}))
-		return strings.Join(lines, "\n")
+	case tabErrors:
+		lines = append(lines, m.errTableLines()...)
+		lines = append(lines, rule)
+		lines = append(lines, m.errSummaryLines()...)
+		lines = append(lines, m.footer([][2]string{
+			{"?", "help"}, {"tab", "next tab"}, {"enter", "these operations"}, {"o", "newest"},
+			{"y", "copy text"}, {"O", "dashboard"}, {"p", "period"}, {"/", "filter"}, {"r", "refresh"}, {"q", "quit"},
+		}))
+	default:
+		lines = append(lines, m.tableLines()...)
+		lines = append(lines, rule)
+		lines = append(lines, m.summaryLines()...)
+		lines = append(lines, m.footer([][2]string{
+			{"?", "help"}, {"tab", "next tab"}, {"enter", "details"}, {"e", "errors"}, {"s", "state"}, {"t", "type"},
+			{"p", "period"}, {"/", "filter"}, {"c", "clear"}, {"y", "copy ID"}, {"O", "dashboard"}, {"q", "quit"},
+		}))
 	}
-	lines = append(lines, m.tableLines()...)
-	lines = append(lines, styleRule.Render(strings.Repeat("─", m.width)))
-	lines = append(lines, m.summaryLines()...)
-	lines = append(lines, m.helpLine([][2]string{
-		{"tab", "connections"}, {"↑↓", "move"}, {"enter", "details"}, {"e", "errors"}, {"s", "state"}, {"t", "type"},
-		{"p", "period"}, {"/", "filter"}, {"c", "clear"}, {"r", "refresh"}, {"a", "auto"},
-		{"+/-", "interval"}, {"n", "older"}, {"u", "end users"}, {"q", "quit"},
-	}))
 	return strings.Join(lines, "\n")
 }
 
@@ -116,7 +132,7 @@ func (m Model) noticeLine() string {
 }
 
 func (m Model) tabsLabel() string {
-	names := []string{"Operations", "Connections"}
+	names := []string{"Operations", "Errors", "Connections"}
 	var parts []string
 	for i, n := range names {
 		if tab(i) == m.tab {
@@ -148,6 +164,8 @@ func (m Model) headerLine(crumb string) string {
 		right = m.freshness(m.detailOK, m.detailErr, m.detailErrAt, m.detailLoading)
 	case m.tab == tabConnections:
 		right = m.freshness(m.conns.lastOK, m.conns.err, m.conns.errAt, m.conns.loading)
+	case m.tab == tabErrors:
+		right = m.freshness(m.errs.lastOK, m.errs.err, m.errs.errAt, m.errs.loading)
 	default:
 		right = m.freshness(m.lastOK, m.lastErr, m.errAt, m.loading)
 	}
@@ -181,6 +199,8 @@ func (m Model) filterLine() string {
 	var parts []string
 
 	switch {
+	case m.f.group != "":
+		parts = append(parts, styleError.Render("error: ")+fit(strings.ReplaceAll(m.privateText(m.f.groupText), "\n", " "), 40)+styleWarn.Render(" (local filter)"))
 	case m.f.errorsOnly:
 		parts = append(parts, styleError.Render("errors only")+styleDim.Render(" (failed, timeout)"))
 	case m.f.state != "":
@@ -207,7 +227,7 @@ func (m Model) filterLine() string {
 	}
 
 	count := fmt.Sprintf("%d of %d", len(m.visible), m.total)
-	if slices.Contains(clientSideTypes, m.f.typ) {
+	if slices.Contains(clientSideTypes, m.f.typ) || m.f.group != "" {
 		count = fmt.Sprintf("%d of %d loaded", len(m.visible), m.store.Len())
 	}
 	switch {
@@ -372,6 +392,9 @@ func (m Model) summaryLines() []string {
 		if op.Response != nil {
 			l2 += " → " + codeStyle(op.Response.Code).Render(fmt.Sprint(op.Response.Code))
 		}
+	case op.IsError() && m.errs.texts[op.ID] != "":
+		// Read from the messages by the Errors tab.
+		l2 = " " + styleError.Render("Error: ") + m.privateText(redact.Text(m.errs.texts[op.ID]))
 	case op.State == logs.StateFailed:
 		l2 = " " + styleError.Render("Failed") + styleDim.Render(" — the error is in the messages, press Enter")
 	case op.State == logs.StateTimeout:
@@ -394,25 +417,77 @@ func (m Model) summaryLines() []string {
 }
 
 func errorLine(e *logs.Error) string {
-	switch {
-	case e.Name != "" && e.Message != "":
-		return e.Name + " — " + e.Message
-	case e.Message != "":
-		return e.Message
+	// Sync errors may carry only a type, with the text in the payload, e.g.
+	// {type: "script_internal_error", payload: {message: "Metadata must…"}}.
+	name := e.Name
+	if name == "" {
+		name = e.Type
 	}
-	return orMissing(e.Name)
+	msg := e.Message
+	if msg == "" {
+		msg = payloadMessage(e.Payload)
+	}
+	var s string
+	switch {
+	case name != "" && msg != "":
+		s = name + " — " + msg
+	case msg != "":
+		s = msg
+	default:
+		s = orMissing(name)
+	}
+	if extra := payloadStatus(e.Payload); extra != "" {
+		s += " (" + extra + ")"
+	}
+	return s
+}
+
+// payloadMessage is the message of an error payload, if it has one.
+func payloadMessage(p any) string {
+	if m, ok := p.(map[string]any); ok {
+		if s, ok := m["message"].(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+// payloadStatus is the HTTP status and error code from an error payload,
+// e.g. "404 object_not_found". Nango wraps provider errors in a generic
+// "An error occurred during an HTTP call", so these tell them apart.
+func payloadStatus(p any) string {
+	m, ok := p.(map[string]any)
+	if !ok {
+		return ""
+	}
+	var parts []string
+	for _, k := range []string{"status", "code"} {
+		switch v := m[k].(type) {
+		case string:
+			if v != "" && len(v) <= 40 {
+				parts = append(parts, v)
+			}
+		case nil, map[string]any, []any, bool:
+		default:
+			parts = append(parts, fmt.Sprint(v))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (m Model) helpLine(keys [][2]string) string {
+	return fit(" "+keysText(keys), m.width)
+}
+
+func keysText(keys [][2]string) string {
 	var b strings.Builder
-	b.WriteString(" ")
 	for i, k := range keys {
 		if i > 0 {
 			b.WriteString("  ")
 		}
 		b.WriteString(styleKey.Render(k[0]) + " " + styleDim.Render(k[1]))
 	}
-	return fit(b.String(), m.width)
+	return b.String()
 }
 
 // joinEnds places left and right on one line of width w. Right gives way
