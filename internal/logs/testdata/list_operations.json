@@ -1,0 +1,61 @@
+{
+  "operations": [
+    {
+      "id": "op_failed_action",
+      "source": "internal",
+      "level": "error",
+      "type": "operation",
+      "message": "action run",
+      "operation": { "type": "action", "action": "run" },
+      "state": "failed",
+      "accountId": 1,
+      "accountName": "fixture-account",
+      "environmentId": 2,
+      "environmentName": "dev",
+      "providerName": "github",
+      "integrationId": 9,
+      "integrationName": "github-app",
+      "connectionId": 10,
+      "connectionName": "fixture-user",
+      "endUserId": "eu_1",
+      "endUserName": "Fixture User",
+      "syncConfigId": 3,
+      "syncConfigName": "create-issue",
+      "jobId": "job_1",
+      "actor": { "kind": "user", "id": 4 },
+      "error": { "name": "action_script_failure", "message": "403 — insufficient permissions", "payload": { "status": 403 } },
+      "createdAt": "2026-12-01T14:32:08.120Z",
+      "updatedAt": "2026-12-01T14:32:09.320Z",
+      "startedAt": "2026-12-01T14:32:08.120Z",
+      "endedAt": "2026-12-01T14:32:09.320Z",
+      "expiresAt": "2026-12-31T14:32:08.120Z",
+      "durationMs": 1200
+    },
+    {
+      "id": "op_proxy",
+      "level": "info",
+      "operation": { "type": "proxy", "action": "call" },
+      "state": "success",
+      "integrationName": "slack",
+      "connectionName": "fixture-user",
+      "request": { "method": "POST", "url": "https://slack.com/api/chat.postMessage", "headers": { "Authorization": "Bearer xoxb-fixture-fixture" } },
+      "response": { "code": 200, "headers": { "content-type": "application/json" } },
+      "createdAt": "2026-12-01T14:31:45.000Z",
+      "updatedAt": "2026-12-01T14:31:45.340Z",
+      "startedAt": "2026-12-01T14:31:45.000Z",
+      "endedAt": "2026-12-01T14:31:45.340Z",
+      "expiresAt": null
+    },
+    {
+      "id": "op_running_sync",
+      "operation": { "type": "sync", "action": "run" },
+      "state": "running",
+      "integrationName": "notion",
+      "syncConfigName": "pages",
+      "createdAt": "2026-12-01T14:30:12.000Z",
+      "startedAt": "2026-12-01T14:30:13.000Z",
+      "endedAt": null
+    }
+  ],
+  "pagination": { "total": 57, "cursor": "eyJmaXh0dXJlIjp0cnVlfQ" }
+}

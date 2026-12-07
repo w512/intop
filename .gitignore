@@ -1,0 +1,12 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Build output
+/intop
+/intop.exe
+/bin/
+/dist/
+*.test
+*.out
